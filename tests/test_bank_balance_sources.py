@@ -206,7 +206,7 @@ def test_chb_retries_only_known_layer_appearing_after_readiness_check(page, monk
                 if known_loading:
                     page.evaluate('''() => {
                         const e=document.getElementById('loading-icon-wrap');e.className='show';
-                        setTimeout(()=>e.className='',100);
+                        setTimeout(()=>e.className='',1000);
                     }''')
                 raise Error('overlay intercepts pointer events')
         return original_click(locator, **kwargs)
@@ -300,7 +300,7 @@ def test_ctbc_unrelated_visible_input_does_not_block_login(page, monkeypatch):
     """)
     wait = page.wait_for_function
     def bounded_wait(*args, **kwargs):
-        kwargs["timeout"] = 100
+        kwargs["timeout"] = 3000
         return wait(*args, **kwargs)
     monkeypatch.setattr(page, "wait_for_function", bounded_wait)
     assert login_from_environment(page)

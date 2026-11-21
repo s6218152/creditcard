@@ -443,7 +443,6 @@ def test_multi_folder_fallback_searches_inbox_when_primary_has_no_statements(mon
                     return "OK", [b""]  # 01_財務帳單 沒有任何信件
                 return "OK", [b"999"]   # INBOX 有信件 999
             if command == "fetch":
-                uids = args[0].split(",")
                 if args[-1] == "(RFC822.HEADER)":
                     msg = EmailMessage()
                     msg["Subject"] = "信用卡帳單"
