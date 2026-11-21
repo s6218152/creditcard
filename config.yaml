@@ -2,7 +2,8 @@
 mail:
   imap_server: "imap.mail.yahoo.com"
   port: 993
-  folder: "INBOX"
+  folder: "01_財務帳單"
+  fallback_folder: "INBOX"
   search_mode: "latest_month" # 每次搜尋最新月份的帳單郵件，避免固定天數造成月初遺漏上一個月帳單。
   
   # 本地過濾器：主旨或寄件者中必須包含以下任一關鍵字才會被下載與解析

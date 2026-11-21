@@ -10,6 +10,8 @@ from mail_fetcher import (
     extract_fubon_statement_links,
     write_pdf_atomic,
     prune_history_records,
+    encode_imap_folder,
+    decode_imap_folder,
 )
 from io import BytesIO
 from pypdf import PdfWriter
@@ -370,3 +372,194 @@ def test_failed_selection_migration_preserves_history_for_retry(monkeypatch, tmp
     monkeypatch.setattr("mail_fetcher.write_pdf_atomic", lambda path, payload: None)
     assert fetcher.fetch_statements() == 1
     assert fetcher.fetch_statements() == 0
+
+
+def test_encode_and_decode_imap_folder():
+    test_cases = [
+        "",
+        "INBOX",
+        "Sent",
+        "01_財務帳單",
+        "02_交易通知",
+        "05_進修與作業/TSMC週報",
+        "Tom & Jerry",
+        "理財&投資",
+        "測試 123 !@#",
+    ]
+    for s in test_cases:
+        encoded = encode_imap_folder(s)
+        assert all(ord(c) < 128 for c in encoded), f"Encoded folder name must be ASCII: {encoded}"
+        decoded = decode_imap_folder(encoded)
+        assert decoded == s, f"Roundtrip failed for {s!r}: got {decoded!r}"
+
+    assert encode_imap_folder("01_財務帳單") == "01_&jKFS2V4zVa4-"
+    assert decode_imap_folder("01_&jKFS2V4zVa4-") == "01_財務帳單"
+
+
+def test_select_folder_with_chinese_name(monkeypatch):
+    selected = []
+    class MockMail:
+        def select(self, name):
+            selected.append(name)
+            return "OK", [b"10"]
+        def response(self, name):
+            if name == "UIDVALIDITY":
+                return "UIDVALIDITY", [b"1728545933"]
+            return "OK", []
+
+    fetcher = MailFetcher.__new__(MailFetcher)
+    fetcher.config = {"mail": {"folder": "01_財務帳單", "fallback_folder": "INBOX"}}
+    fetcher.history = {}
+    fetcher.mail = MockMail()
+    monkeypatch.setattr(fetcher, "save_history", lambda: None)
+
+    assert fetcher.select_folder("01_財務帳單") is True
+    assert selected == ['"01_&jKFS2V4zVa4-"']
+    assert fetcher.history.get("_uidvalidity_01_財務帳單") == "1728545933"
+
+
+def test_multi_folder_fallback_searches_inbox_when_primary_has_no_statements(monkeypatch, tmp_path):
+    class MultiFolderMail:
+        def __init__(self):
+            self.current = "01_財務帳單"
+            self.folder_selects = []
+
+        def select(self, name):
+            self.folder_selects.append(name)
+            if "01_" in name:
+                self.current = "01_財務帳單"
+            else:
+                self.current = "INBOX"
+            return "OK", [b"1"]
+
+        def response(self, name):
+            if name == "UIDVALIDITY":
+                return "UIDVALIDITY", [b"100" if self.current == "01_財務帳單" else b"1"]
+            return "OK", []
+
+        def uid(self, command, *args):
+            if command == "search":
+                if self.current == "01_財務帳單":
+                    return "OK", [b""]  # 01_財務帳單 沒有任何信件
+                return "OK", [b"999"]   # INBOX 有信件 999
+            if command == "fetch":
+                uids = args[0].split(",")
+                if args[-1] == "(RFC822.HEADER)":
+                    msg = EmailMessage()
+                    msg["Subject"] = "信用卡帳單"
+                    msg["From"] = "notice@example.com"
+                    msg["Date"] = "Fri, 20 Nov 2026 12:00:00 +0000"
+                    return "OK", [(b"1 (UID 999)", msg.as_bytes())]
+                elif args[-1] == "(RFC822)":
+                    msg = statement_message(b"inbox_statement_pdf")
+                    return "OK", [(b"1 (UID 999)", msg.as_bytes())]
+            return "OK", []
+
+    fetcher = MailFetcher.__new__(MailFetcher)
+    fetcher.config = {
+        "mail": {
+            "folder": "01_財務帳單",
+            "fallback_folder": "INBOX",
+            "local_filters": {"subjects": ["信用卡帳單"]},
+        }
+    }
+    fetcher.history = {}
+    mock_mail = MultiFolderMail()
+    fetcher.mail = mock_mail
+    fetcher.download_dir = tmp_path
+    monkeypatch.setattr(fetcher, "connect", lambda: None)
+    monkeypatch.setattr(fetcher, "disconnect", lambda: None)
+    monkeypatch.setattr(fetcher, "save_history", lambda: None)
+    saved = {}
+    monkeypatch.setattr("mail_fetcher.write_pdf_atomic", lambda path, payload: saved.setdefault(path, payload))
+
+    downloaded = fetcher.fetch_statements()
+    assert downloaded == 1
+    assert set(saved.values()) == {b"inbox_statement_pdf"}
+    assert '"01_&jKFS2V4zVa4-"' in mock_mail.folder_selects
+    assert '"INBOX"' in mock_mail.folder_selects
+    assert "999" in fetcher.history
+    assert fetcher.history["999"]["folder"] == "INBOX"
+
+
+def test_multi_folder_does_not_fallback_when_primary_downloads_statements(monkeypatch, tmp_path):
+    class PrimaryFolderMail:
+        def __init__(self):
+            self.folder_selects = []
+
+        def select(self, name):
+            self.folder_selects.append(name)
+            return "OK", [b"1"]
+
+        def response(self, name):
+            return "UIDVALIDITY", [b"100"]
+
+        def uid(self, command, *args):
+            if command == "search":
+                return "OK", [b"888"]
+            if command == "fetch":
+                if args[-1] == "(RFC822.HEADER)":
+                    msg = EmailMessage()
+                    msg["Subject"] = "信用卡帳單"
+                    msg["From"] = "notice@example.com"
+                    msg["Date"] = "Fri, 20 Nov 2026 12:00:00 +0000"
+                    return "OK", [(b"1 (UID 888)", msg.as_bytes())]
+                elif args[-1] == "(RFC822)":
+                    msg = statement_message(b"primary_pdf")
+                    return "OK", [(b"1 (UID 888)", msg.as_bytes())]
+            return "OK", []
+
+    fetcher = MailFetcher.__new__(MailFetcher)
+    fetcher.config = {
+        "mail": {
+            "folder": "01_財務帳單",
+            "fallback_folder": "INBOX",
+            "local_filters": {"subjects": ["信用卡帳單"]},
+        }
+    }
+    fetcher.history = {}
+    mock_mail = PrimaryFolderMail()
+    fetcher.mail = mock_mail
+    fetcher.download_dir = tmp_path
+    monkeypatch.setattr(fetcher, "connect", lambda: None)
+    monkeypatch.setattr(fetcher, "disconnect", lambda: None)
+    monkeypatch.setattr(fetcher, "save_history", lambda: None)
+    saved = {}
+    monkeypatch.setattr("mail_fetcher.write_pdf_atomic", lambda path, payload: saved.setdefault(path, payload))
+
+    downloaded = fetcher.fetch_statements()
+    assert downloaded == 1
+    assert set(saved.values()) == {b"primary_pdf"}
+    assert '"01_&jKFS2V4zVa4-"' in mock_mail.folder_selects
+    assert '"INBOX"' not in mock_mail.folder_selects
+    assert fetcher.history["888"]["folder"] == "01_財務帳單"
+
+
+def test_folder_uidvalidity_preserves_other_folder_history(monkeypatch):
+    class DualFolderMail:
+        def __init__(self):
+            self.current = "01_財務帳單"
+        def select(self, name):
+            self.current = "01_財務帳單" if "01_" in name else "INBOX"
+            return "OK", [b"1"]
+        def response(self, name):
+            if name == "UIDVALIDITY":
+                return "UIDVALIDITY", [b"1728545933" if self.current == "01_財務帳單" else b"1"]
+            return "OK", []
+
+    fetcher = MailFetcher.__new__(MailFetcher)
+    fetcher.config = {"mail": {"folder": "01_財務帳單", "fallback_folder": "INBOX"}}
+    fetcher.history = {
+        "_uidvalidity": "1",
+        "inbox_old": {"folder": "INBOX", "subject": "舊信"},
+    }
+    fetcher.mail = DualFolderMail()
+    monkeypatch.setattr(fetcher, "save_history", lambda: None)
+
+    fetcher.select_folder("01_財務帳單")
+    assert "inbox_old" in fetcher.history
+    assert fetcher.history["_uidvalidity_01_財務帳單"] == "1728545933"
+
+    fetcher.select_folder("INBOX")
+    assert "inbox_old" in fetcher.history
+    assert fetcher.history["_uidvalidity"] == "1"

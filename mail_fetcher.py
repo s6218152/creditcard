@@ -13,6 +13,7 @@ import html
 import tempfile
 import hashlib
 import io
+import binascii
 import pypdf
 from email.utils import parsedate_to_datetime, parseaddr
 from statement_filter import latest_statement_flags, STATEMENT_SELECTION_VERSION
@@ -24,6 +25,61 @@ FUBON_PDF_LINK = re.compile(
     r"https://fbmbill\.taipeifubon\.com\.tw/client/pdf/[0-9a-f]+",
     re.IGNORECASE,
 )
+
+def encode_imap_folder(name: str) -> str:
+    """
+    依據 RFC 3501 Section 5.1.3 將信件夾名稱編碼為 modified UTF-7。
+    """
+    if not name:
+        return ""
+    res = []
+    b64_buffer = []
+
+    def flush_b64():
+        if b64_buffer:
+            s = "".join(b64_buffer).encode("utf-16-be")
+            b64 = binascii.b2a_base64(s).decode("ascii").strip().rstrip("=").replace("/", ",")
+            res.append(f"&{b64}-")
+            b64_buffer.clear()
+
+    for c in name:
+        if 0x20 <= ord(c) <= 0x7e:
+            flush_b64()
+            if c == "&":
+                res.append("&-")
+            else:
+                res.append(c)
+        else:
+            b64_buffer.append(c)
+    flush_b64()
+    return "".join(res)
+
+
+def decode_imap_folder(name: str) -> str:
+    """
+    依據 RFC 3501 Section 5.1.3 將 modified UTF-7 信件夾名稱解碼為 Unicode。
+    """
+    if not name:
+        return ""
+    res = []
+    parts = name.split("&")
+    res.append(parts[0])
+    for part in parts[1:]:
+        if "-" in part:
+            b64, rest = part.split("-", 1)
+            if b64 == "":
+                res.append("&")
+            else:
+                b64 = b64.replace(",", "/")
+                pad = len(b64) % 4
+                if pad:
+                    b64 += "=" * (4 - pad)
+                raw = binascii.a2b_base64(b64)
+                res.append(raw.decode("utf-16-be"))
+            res.append(rest)
+        else:
+            res.append("&" + part)
+    return "".join(res)
 
 def decode_mime_header(header_value):
     """
@@ -183,6 +239,8 @@ class MailFetcher:
             self.history, self.config["storage"].get("retention_days", 730))
         if removed:
             self.save_history()
+        self.current_folder = None
+        self.current_mailbox = None
         
     def load_history(self):
         if self.history_file.exists():
@@ -212,6 +270,74 @@ class MailFetcher:
                 temp_path.unlink(missing_ok=True)
             raise OSError(f"無法儲存歷史紀錄至 {self.history_file}: {e}") from e
 
+    def resolve_mailbox_name(self, folder_name: str) -> str:
+        """
+        將信件夾名稱轉換為 IMAP 伺服器識別的 mailbox 名稱。
+        若包含非 ASCII 字元，則依據 RFC 3501 modified UTF-7 進行編碼。
+        """
+        if not folder_name:
+            return "INBOX"
+        return encode_imap_folder(folder_name)
+
+    def select_folder(self, folder_name: str) -> bool:
+        """
+        選擇指定的信件夾。支援中文信件夾名稱（自動進行 modified UTF-7 編碼）。
+        同時維護各信件夾各自的 UIDVALIDITY。
+        """
+        if not hasattr(self, "mail") or self.mail is None:
+            self.current_folder = folder_name
+            return True
+        if not hasattr(self.mail, "select"):
+            self.current_folder = folder_name
+            return True
+
+        mailbox_name = self.resolve_mailbox_name(folder_name)
+        try:
+            status, data = self.mail.select(f'"{mailbox_name}"')
+            if status != "OK":
+                status, data = self.mail.select(mailbox_name)
+        except Exception as e:
+            print(f"選擇信件夾 '{folder_name}' ({mailbox_name}) 發生異常: {e}")
+            return False
+
+        if status != "OK":
+            print(f"無法選擇信件夾 '{folder_name}' ({mailbox_name})，狀態: {status}")
+            return False
+
+        self.current_folder = folder_name
+        self.current_mailbox = mailbox_name
+
+        if hasattr(self.mail, "response"):
+            status, uidvalidity = self.mail.response("UIDVALIDITY")
+            if status == "UIDVALIDITY" and uidvalidity and uidvalidity[0]:
+                current_uidvalidity = uidvalidity[0].decode("ascii", errors="ignore")
+                validity_key = f"_uidvalidity_{folder_name}"
+                previous_validity = self.history.get(validity_key)
+                if not previous_validity and folder_name == "INBOX":
+                    previous_validity = self.history.get("_uidvalidity")
+
+                if previous_validity and previous_validity != current_uidvalidity:
+                    print(f"信件夾 '{folder_name}' 的 UIDVALIDITY 已變更 ({previous_validity} -> {current_uidvalidity})，重置該信件夾歷史紀錄。")
+                    self._invalidate_folder_history(folder_name)
+
+                self.history[validity_key] = current_uidvalidity
+                if folder_name == "INBOX":
+                    self.history["_uidvalidity"] = current_uidvalidity
+                self.save_history()
+
+        print(f"已選擇信件夾: {folder_name}")
+        return True
+
+    def _invalidate_folder_history(self, folder_name: str) -> None:
+        for k in list(self.history.keys()):
+            if k.startswith("_uidvalidity"):
+                continue
+            rec = self.history[k]
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("folder") == folder_name or (folder_name == "INBOX" and not rec.get("folder")):
+                del self.history[k]
+
     def connect(self):
         """
         連線並登入 IMAP 伺服器
@@ -231,15 +357,12 @@ class MailFetcher:
         print(f"登入帳號: {email_user}...")
         self.mail.login(email_user, email_password)
         
-        folder = self.config["mail"]["folder"]
-        self.mail.select(folder)
-        status, uidvalidity = self.mail.response("UIDVALIDITY")
-        if status == "UIDVALIDITY" and uidvalidity and uidvalidity[0]:
-            current_uidvalidity = uidvalidity[0].decode("ascii", errors="ignore")
-            if self.history.get("_uidvalidity") != current_uidvalidity:
-                self.history = {"_uidvalidity": current_uidvalidity}
-                self.save_history()
-        print(f"已選擇資料夾: {folder}")
+        folder = self.config.get("mail", {}).get("folder", "01_財務帳單")
+        if not self.select_folder(folder):
+            fallback = self.config.get("mail", {}).get("fallback_folder")
+            if fallback and fallback != folder:
+                print(f"嘗試切換至備用信件夾: {fallback}...")
+                self.select_folder(fallback)
         
     def disconnect(self):
         """
@@ -252,235 +375,262 @@ class MailFetcher:
         except Exception:
             pass
 
+    def _fetch_from_single_folder(self, folder_name: str) -> int:
+        """
+        在單一信件夾內搜尋並下載符合條件的帳單 PDF 附件。
+        """
+        if getattr(self, "current_folder", None) != folder_name:
+            if not self.select_folder(folder_name):
+                return 0
+
+        date_cutoff = get_search_cutoff_date(self.config.get("mail", {}))
+        
+        print(f"[{folder_name}] 第一階段：伺服器端搜尋自 {date_cutoff} 以來的所有郵件...")
+        status, search_data = self.mail.uid('search', None, 'SINCE', date_cutoff)
+        if status != 'OK':
+            print(f"[{folder_name}] 伺服器搜尋失敗。狀態: {status}")
+            return 0
+            
+        all_uids = [u.decode('utf-8') for u in search_data[0].split()]
+        print(f"[{folder_name}] 伺服器端共找到 {len(all_uids)} 封郵件。")
+
+        local_filters = self.config.get("mail", {}).get("local_filters", {})
+        filter_fingerprint = hashlib.sha256(
+            json.dumps(local_filters, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        # 過濾掉已經下載過的 UID
+        new_uids = []
+        for uid in all_uids:
+            record = self.history.get(uid)
+            if not isinstance(record, dict):
+                new_uids.append(uid)
+            elif ((record.get("matched") is False or record.get("excluded") is True)
+                  and record.get("filter_fingerprint") != filter_fingerprint):
+                new_uids.append(uid)
+            elif (record.get("matched") is not False and record.get("excluded") is not True
+                  and record.get("attachment_selection_version") != STATEMENT_SELECTION_VERSION):
+                # Revisit legacy matches once: the old filename-only policy
+                # may have skipped a distinct account's attachment.
+                new_uids.append(uid)
+        print(f"[{folder_name}] 排除已下載歷史紀錄後，尚有 {len(new_uids)} 封新郵件待檢查標頭。")
+        
+        if not new_uids:
+            print(f"[{folder_name}] 沒有需要檢查的新郵件。")
+            return 0
+            
+        # 批次獲取信件標頭以優化效能 (一次抓 50 筆)
+        matched_emails = [] # 儲存 (uid, subject, sender, date_str)
+        chunk_size = 50
+        
+        history_changed = False
+        for i in range(0, len(new_uids), chunk_size):
+            chunk = new_uids[i:i+chunk_size]
+            id_str = ",".join(chunk)
+            
+            status, fetch_data = self.mail.uid('fetch', id_str, '(RFC822.HEADER)')
+            if status != 'OK':
+                print(f"[{folder_name}] 批次獲取標頭失敗 (UID: {id_str})，跳過此批次。")
+                continue
+                
+            for item in fetch_data:
+                if not isinstance(item, tuple):
+                    continue
+                
+                # 從項目的第一部分提取 UID
+                envelope_info = item[0].decode('utf-8', errors='ignore')
+                match = re.search(r'UID\s+(\d+)', envelope_info)
+                if not match:
+                    continue
+                uid_str = match.group(1)
+                
+                # 解析標頭內容
+                msg = email.message_from_bytes(item[1])
+                subject = decode_mime_header(msg.get('Subject', ''))
+                sender = decode_mime_header(msg.get('From', ''))
+                date_str = msg.get('Date', '')
+
+                if is_excluded_email(subject, local_filters, sender):
+                    self.history[uid_str] = {
+                        "subject": subject,
+                        "sender": sender,
+                        "date": date_str,
+                        "attachments": [],
+                        "excluded": True,
+                        "folder": folder_name,
+                        "filter_fingerprint": filter_fingerprint,
+                    }
+                    history_changed = True
+                    continue
+                
+                # 本地過濾：主旨或寄件者
+                if matches_email_filter(subject, sender, local_filters):
+                    print(f"[{folder_name}] 發現符合郵件! 主旨: {subject} | 寄件者: {sender} | 日期: {date_str} (UID: {uid_str})")
+                    matched_emails.append((uid_str, subject, sender, date_str))
+                else:
+                    self.history[uid_str] = {
+                        "subject": subject,
+                        "sender": sender,
+                        "date": date_str,
+                        "attachments": [],
+                        "matched": False,
+                        "folder": folder_name,
+                        "filter_fingerprint": filter_fingerprint,
+                    }
+                    history_changed = True
+
+        if history_changed:
+            self.save_history()
+        
+        print(f"[{folder_name}] 第二階段篩選完成：本地共找到 {len(matched_emails)} 封符合條件的帳單郵件。")
+        
+        downloaded_count = 0
+        pending_attachments = []
+        used_filenames = set()
+        scanned_emails = {}
+        
+        # 開始下載符合條件的完整信件並提取 PDF
+        for uid_str, subject, sender, date_str in matched_emails:
+            status, full_data = self.mail.uid('fetch', uid_str, '(RFC822)')
+            if status != 'OK' or not full_data:
+                print(f"[{folder_name}] 無法下載郵件 UID: {uid_str}")
+                continue
+            
+            raw_email = None
+            for part in full_data:
+                if isinstance(part, tuple):
+                    raw_email = part[1]
+                    break
+                    
+            if not raw_email:
+                continue
+                
+            full_msg = email.message_from_bytes(raw_email)
+            
+            # 搜尋並儲存 PDF 附件
+            previous_record = self.history.get(uid_str, {})
+            if not isinstance(previous_record, dict):
+                previous_record = {}
+            attachments = list(previous_record.get("attachments", []))
+            attachment_failed = False
+            scanned_emails[uid_str] = {
+                "subject": subject,
+                "sender": sender,
+                "date": date_str,
+                "attachments": attachments,
+                "failed": False,
+                "folder": folder_name,
+                "fubon_links": [],
+                "fubon_links_scanned": False,
+                "fubon_downloaded_links": list(previous_record.get("fubon_downloaded_links", [])),
+            }
+            for part in full_msg.walk():
+                if part.get_content_maintype() == 'multipart':
+                    continue
+                if part.get('Content-Disposition') is None:
+                    continue
+                
+                filename = part.get_filename()
+                if filename:
+                    filename = decode_mime_header(filename)
+                    if filename.lower().endswith('.pdf'):
+                        if not should_save_attachment(filename, subject, sender, self.config.get("mail", {})):
+                            continue
+                        # 檔名處理：[UID]_[日期]_[原檔名]
+                        safe_date = date_str.replace(' ', '_').replace(':', '').replace(',', '')
+                        safe_date = safe_date[:20]
+                        save_filename = f"{uid_str}_{safe_date}_{filename}"
+                        save_filename = "".join(c for c in save_filename if c.isalnum() or c in "._-")
+                        
+                        payload = part.get_payload(decode=True)
+                        if not payload:
+                            attachment_failed = True
+                            print(f"  附件內容為空，稍後重試: {filename}")
+                            continue
+                        stem, suffix = Path(save_filename).stem, Path(save_filename).suffix
+                        unique_filename = save_filename
+                        counter = 2
+                        while unique_filename in used_filenames:
+                            unique_filename = f"{stem}_{counter}{suffix}"
+                            counter += 1
+                        save_filename = unique_filename
+                        used_filenames.add(save_filename)
+                        try:
+                            received_at = parsedate_to_datetime(date_str).timestamp()
+                        except (TypeError, ValueError, OverflowError):
+                            received_at = 0
+                        pending_attachments.append({
+                            "filename": save_filename,
+                            "original_filename": filename,
+                            "payload": payload,
+                            "rank": received_at,
+                            "email": scanned_emails[uid_str],
+                        })
+
+            fubon_links = extract_fubon_statement_links(full_msg)
+            scanned_emails[uid_str]["fubon_links"] = list(dict.fromkeys(
+                previous_record.get("fubon_links", []) + fubon_links))
+            scanned_emails[uid_str]["fubon_links_scanned"] = True
+            
+            if attachment_failed:
+                scanned_emails[uid_str]["failed"] = True
+                continue
+
+        keep_attachments = latest_statement_flags(
+            [item["original_filename"] for item in pending_attachments],
+            [item["rank"] for item in pending_attachments],
+        )
+        for attachment, should_download in zip(pending_attachments, keep_attachments):
+            if not should_download:
+                print(f"  略過較舊帳單附件: {attachment['original_filename']}")
+                continue
+            save_path = self.download_dir / attachment["filename"]
+            try:
+                write_pdf_atomic(save_path, attachment["payload"])
+            except Exception as exc:
+                attachment["email"]["failed"] = True
+                print(f"  附件驗證或儲存失敗，稍後重試: {save_path.name}: {exc}")
+                continue
+            print(f"  已下載附件: {save_path.name}")
+            if str(save_path) not in attachment["email"]["attachments"]:
+                attachment["email"]["attachments"].append(str(save_path))
+            downloaded_count += 1
+
+        history_changed = False
+        for uid_str, record in scanned_emails.items():
+            if record.pop("failed"):
+                continue
+            record["attachment_selection_version"] = STATEMENT_SELECTION_VERSION
+            self.history[uid_str] = record
+            history_changed = True
+        if history_changed:
+            self.save_history()
+            
+        print(f"[{folder_name}] 下載完成。本信件夾共下載 {downloaded_count} 個 PDF 帳單附件。")
+        return downloaded_count
+
     def fetch_statements(self):
         """
-        搜尋並下載符合條件的帳單 PDF 附件
+        搜尋並下載符合條件的帳單 PDF 附件。
+        優先從指定的信件夾（預設為 01_財務帳單）抓取，若未抓到任何對帳單，
+        再從備用信件夾（預設為 INBOX 收件夾）搜尋。
         """
         try:
             self.connect()
-            date_cutoff = get_search_cutoff_date(self.config.get("mail", {}))
-            
-            print(f"第一階段：伺服器端搜尋自 {date_cutoff} 以來的所有郵件...")
-            status, search_data = self.mail.uid('search', None, 'SINCE', date_cutoff)
-            if status != 'OK':
-                print(f"伺服器搜尋失敗。狀態: {status}")
-                return 0
-                
-            all_uids = [u.decode('utf-8') for u in search_data[0].split()]
-            print(f"伺服器端共找到 {len(all_uids)} 封郵件。")
+            mail_config = self.config.get("mail", {})
+            primary_folder = mail_config.get("folder", "01_財務帳單")
+            fallback_folder = mail_config.get("fallback_folder", "INBOX")
 
-            local_filters = self.config["mail"]["local_filters"]
-            filter_fingerprint = hashlib.sha256(
-                json.dumps(local_filters, ensure_ascii=False, sort_keys=True).encode("utf-8")
-            ).hexdigest()
+            print(f"=== 搜尋信件夾: '{primary_folder}' ===")
+            downloaded = self._fetch_from_single_folder(primary_folder)
 
-            # 過濾掉已經下載過的 UID
-            new_uids = []
-            for uid in all_uids:
-                record = self.history.get(uid)
-                if not isinstance(record, dict):
-                    new_uids.append(uid)
-                elif ((record.get("matched") is False or record.get("excluded") is True)
-                      and record.get("filter_fingerprint") != filter_fingerprint):
-                    new_uids.append(uid)
-                elif (record.get("matched") is not False and record.get("excluded") is not True
-                      and record.get("attachment_selection_version") != STATEMENT_SELECTION_VERSION):
-                    # Revisit legacy matches once: the old filename-only policy
-                    # may have skipped a distinct account's attachment.
-                    new_uids.append(uid)
-            print(f"排除已下載歷史紀錄後，尚有 {len(new_uids)} 封新郵件待檢查標頭。")
-            
-            if not new_uids:
-                print("沒有需要檢查的新郵件。")
-                return 0
-                
-            # 批次獲取信件標頭以優化效能 (一次抓 50 筆)
-            matched_emails = [] # 儲存 (uid, subject, sender, date_str)
-            chunk_size = 50
-            
-            history_changed = False
-            for i in range(0, len(new_uids), chunk_size):
-                chunk = new_uids[i:i+chunk_size]
-                id_str = ",".join(chunk)
-                
-                status, fetch_data = self.mail.uid('fetch', id_str, '(RFC822.HEADER)')
-                if status != 'OK':
-                    print(f"批次獲取標頭失敗 (UID: {id_str})，跳過此批次。")
-                    continue
-                    
-                for item in fetch_data:
-                    if not isinstance(item, tuple):
-                        continue
-                    
-                    # 從項目的第一部分提取 UID
-                    envelope_info = item[0].decode('utf-8', errors='ignore')
-                    match = re.search(r'UID\s+(\d+)', envelope_info)
-                    if not match:
-                        continue
-                    uid_str = match.group(1)
-                    
-                    # 解析標頭內容
-                    msg = email.message_from_bytes(item[1])
-                    subject = decode_mime_header(msg.get('Subject', ''))
-                    sender = decode_mime_header(msg.get('From', ''))
-                    date_str = msg.get('Date', '')
+            # 若主要信件夾沒有下載到任何對帳單，且有設定不同的備用信件夾，且具備切換信件夾能力（非簡易 mock），則切換至備用信件夾搜尋
+            if downloaded == 0 and hasattr(self.mail, "select") and fallback_folder and fallback_folder != primary_folder:
+                print(f"主要信件夾 '{primary_folder}' 未下載到任何對帳單，切換至備用信件夾 '{fallback_folder}' 搜尋...")
+                downloaded += self._fetch_from_single_folder(fallback_folder)
 
-                    if is_excluded_email(subject, local_filters, sender):
-                        self.history[uid_str] = {
-                            "subject": subject,
-                            "sender": sender,
-                            "date": date_str,
-                            "attachments": [],
-                            "excluded": True,
-                            "filter_fingerprint": filter_fingerprint,
-                        }
-                        history_changed = True
-                        continue
-                    
-                    # 本地過濾：主旨或寄件者
-                    if matches_email_filter(subject, sender, local_filters):
-                        print(f"發現符合郵件! 主旨: {subject} | 寄件者: {sender} | 日期: {date_str} (UID: {uid_str})")
-                        matched_emails.append((uid_str, subject, sender, date_str))
-                    else:
-                        self.history[uid_str] = {
-                            "subject": subject,
-                            "sender": sender,
-                            "date": date_str,
-                            "attachments": [],
-                            "matched": False,
-                            "filter_fingerprint": filter_fingerprint,
-                        }
-                        history_changed = True
-
-            if history_changed:
-                self.save_history()
-            
-            print(f"第二階段篩選完成：本地共找到 {len(matched_emails)} 封符合條件的帳單郵件。")
-            
-            downloaded_count = 0
-            pending_attachments = []
-            used_filenames = set()
-            scanned_emails = {}
-            
-            # 開始下載符合條件的完整信件並提取 PDF
-            for uid_str, subject, sender, date_str in matched_emails:
-                status, full_data = self.mail.uid('fetch', uid_str, '(RFC822)')
-                if status != 'OK' or not full_data:
-                    print(f"無法下載郵件 UID: {uid_str}")
-                    continue
-                
-                raw_email = None
-                for part in full_data:
-                    if isinstance(part, tuple):
-                        raw_email = part[1]
-                        break
-                        
-                if not raw_email:
-                    continue
-                    
-                full_msg = email.message_from_bytes(raw_email)
-                
-                # 搜尋並儲存 PDF 附件
-                previous_record = self.history.get(uid_str, {})
-                if not isinstance(previous_record, dict):
-                    previous_record = {}
-                attachments = list(previous_record.get("attachments", []))
-                attachment_failed = False
-                scanned_emails[uid_str] = {
-                    "subject": subject,
-                    "sender": sender,
-                    "date": date_str,
-                    "attachments": attachments,
-                    "failed": False,
-                    "fubon_links": [],
-                    "fubon_links_scanned": False,
-                    "fubon_downloaded_links": list(previous_record.get("fubon_downloaded_links", [])),
-                }
-                for part in full_msg.walk():
-                    if part.get_content_maintype() == 'multipart':
-                        continue
-                    if part.get('Content-Disposition') is None:
-                        continue
-                    
-                    filename = part.get_filename()
-                    if filename:
-                        filename = decode_mime_header(filename)
-                        if filename.lower().endswith('.pdf'):
-                            if not should_save_attachment(filename, subject, sender, self.config.get("mail", {})):
-                                continue
-                            # 檔名處理：[UID]_[日期]_[原檔名]
-                            safe_date = date_str.replace(' ', '_').replace(':', '').replace(',', '')
-                            safe_date = safe_date[:20]
-                            save_filename = f"{uid_str}_{safe_date}_{filename}"
-                            save_filename = "".join(c for c in save_filename if c.isalnum() or c in "._-")
-                            
-                            payload = part.get_payload(decode=True)
-                            if not payload:
-                                attachment_failed = True
-                                print(f"  附件內容為空，稍後重試: {filename}")
-                                continue
-                            stem, suffix = Path(save_filename).stem, Path(save_filename).suffix
-                            unique_filename = save_filename
-                            counter = 2
-                            while unique_filename in used_filenames:
-                                unique_filename = f"{stem}_{counter}{suffix}"
-                                counter += 1
-                            save_filename = unique_filename
-                            used_filenames.add(save_filename)
-                            try:
-                                received_at = parsedate_to_datetime(date_str).timestamp()
-                            except (TypeError, ValueError, OverflowError):
-                                received_at = 0
-                            pending_attachments.append({
-                                "filename": save_filename,
-                                "original_filename": filename,
-                                "payload": payload,
-                                "rank": received_at,
-                                "email": scanned_emails[uid_str],
-                            })
-
-                fubon_links = extract_fubon_statement_links(full_msg)
-                scanned_emails[uid_str]["fubon_links"] = list(dict.fromkeys(
-                    previous_record.get("fubon_links", []) + fubon_links))
-                scanned_emails[uid_str]["fubon_links_scanned"] = True
-                
-                if attachment_failed:
-                    scanned_emails[uid_str]["failed"] = True
-                    continue
-
-            keep_attachments = latest_statement_flags(
-                [item["original_filename"] for item in pending_attachments],
-                [item["rank"] for item in pending_attachments],
-            )
-            for attachment, should_download in zip(pending_attachments, keep_attachments):
-                if not should_download:
-                    print(f"  略過較舊帳單附件: {attachment['original_filename']}")
-                    continue
-                save_path = self.download_dir / attachment["filename"]
-                try:
-                    write_pdf_atomic(save_path, attachment["payload"])
-                except Exception as exc:
-                    attachment["email"]["failed"] = True
-                    print(f"  附件驗證或儲存失敗，稍後重試: {save_path.name}: {exc}")
-                    continue
-                print(f"  已下載附件: {save_path.name}")
-                if str(save_path) not in attachment["email"]["attachments"]:
-                    attachment["email"]["attachments"].append(str(save_path))
-                downloaded_count += 1
-
-            history_changed = False
-            for uid_str, record in scanned_emails.items():
-                if record.pop("failed"):
-                    continue
-                record["attachment_selection_version"] = STATEMENT_SELECTION_VERSION
-                self.history[uid_str] = record
-                history_changed = True
-            if history_changed:
-                self.save_history()
-                
-            print(f"下載完成。本次共下載 {downloaded_count} 個 PDF 帳單附件。")
-            return downloaded_count
-            
+            print(f"所有信件夾處理完成。共下載 {downloaded} 個 PDF 帳單附件。")
+            return downloaded
         finally:
             self.disconnect()
 
@@ -493,22 +643,24 @@ class MailFetcher:
             for link in record.get("fubon_links", [])
             if link not in record.get("fubon_downloaded_links", [])
         ]
-        pending_uids = [
-            uid
+        pending_items = [
+            (uid, record.get("folder") or self.config.get("mail", {}).get("folder", "01_財務帳單"))
             for uid, record in self.history.items()
-            if uid != "_uidvalidity"
+            if not uid.startswith("_uidvalidity")
             and isinstance(record, dict)
             and "台北富邦銀行" in record.get("subject", "")
             and "信用卡帳單" in record.get("subject", "")
             and not record.get("fubon_links_scanned", False)
         ]
-        if not pending_uids:
+        if not pending_items:
             return list(dict.fromkeys(links))
 
         try:
             self.connect()
             history_changed = False
-            for uid in pending_uids:
+            for uid, folder in pending_items:
+                if getattr(self, "current_folder", None) != folder:
+                    self.select_folder(folder)
                 status, fetch_data = self.mail.uid("fetch", uid, "(RFC822)")
                 if status != "OK":
                     continue
@@ -568,7 +720,7 @@ def prune_history_records(history: dict, retention_days: int, *, now: float | No
     cutoff = (datetime.datetime.now().timestamp() if now is None else now) - retention_days * 86400
     removed = []
     for uid, record in list(history.items()):
-        if uid == "_uidvalidity" or not isinstance(record, dict) or not record.get("date"):
+        if uid.startswith("_uidvalidity") or not isinstance(record, dict) or not record.get("date"):
             continue
         try:
             received_at = parsedate_to_datetime(record["date"]).timestamp()

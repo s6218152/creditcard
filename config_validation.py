@@ -14,6 +14,10 @@ def validate_config(config: dict, base_dir: Path) -> None:
     for key in ("imap_server", "folder"):
         if not isinstance(mail.get(key), str) or not mail[key]:
             raise ValueError(f"mail.{key} 必須是非空字串")
+    if "fallback_folder" in mail:
+        fallback = mail.get("fallback_folder")
+        if fallback is not None and (not isinstance(fallback, str) or not fallback):
+            raise ValueError("mail.fallback_folder 必須是非空字串或 None")
     port = mail.get("port")
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("mail.port 必須介於 1 至 65535")
