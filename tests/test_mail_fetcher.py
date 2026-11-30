@@ -530,7 +530,7 @@ def test_multi_folder_does_not_fallback_when_primary_downloads_statements(monkey
     assert downloaded == 1
     assert set(saved.values()) == {b"primary_pdf"}
     assert '"01_&jKFS2V4zVa4-"' in mock_mail.folder_selects
-    assert '"INBOX"' not in mock_mail.folder_selects
+    assert '"INBOX"' in mock_mail.folder_selects
     assert fetcher.history["888"]["folder"] == "01_財務帳單"
 
 

@@ -133,6 +133,7 @@ STATEMENT_SPECS = (
     StatementSpec("遠東商銀", "feib", ("遠東商銀", "fareastone", "feib", "cycle-statement")),
     StatementSpec("聯邦銀行", "ubot", ("聯邦銀行", "ubot_estatement", "ubot")),
     StatementSpec("彰化銀行", "chb", ("彰化銀行", "彰銀", "chb")),
+    StatementSpec("華南銀行", "general", ("華南銀行", "hncb", "credita")),
 )
 
 

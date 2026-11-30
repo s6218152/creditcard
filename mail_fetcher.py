@@ -612,8 +612,7 @@ class MailFetcher:
     def fetch_statements(self):
         """
         搜尋並下載符合條件的帳單 PDF 附件。
-        優先從指定的信件夾（預設為 01_財務帳單）抓取，若未抓到任何對帳單，
-        再從備用信件夾（預設為 INBOX 收件夾）搜尋。
+        會搜尋指定的信件夾（預設為 01_財務帳單），並同時搜尋備用信件夾（預設為 INBOX 收件夾）。
         """
         try:
             self.connect()
@@ -624,9 +623,9 @@ class MailFetcher:
             print(f"=== 搜尋信件夾: '{primary_folder}' ===")
             downloaded = self._fetch_from_single_folder(primary_folder)
 
-            # 若主要信件夾沒有下載到任何對帳單，且有設定不同的備用信件夾，且具備切換信件夾能力（非簡易 mock），則切換至備用信件夾搜尋
-            if downloaded == 0 and hasattr(self.mail, "select") and fallback_folder and fallback_folder != primary_folder:
-                print(f"主要信件夾 '{primary_folder}' 未下載到任何對帳單，切換至備用信件夾 '{fallback_folder}' 搜尋...")
+            # 同時搜尋備用信件夾（若具備切換信件夾能力且名稱不同）
+            if hasattr(self.mail, "select") and fallback_folder and fallback_folder != primary_folder:
+                print(f"=== 同時搜尋備用信件夾: '{fallback_folder}' ===")
                 downloaded += self._fetch_from_single_folder(fallback_folder)
 
             print(f"所有信件夾處理完成。共下載 {downloaded} 個 PDF 帳單附件。")
