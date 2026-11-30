@@ -352,10 +352,14 @@ def read_hncb_twd_balance(page):
 
 def read_fubon_twd_balance(page):
     for frame in page.frames:
-        if is_bank_url(page.url, "fubon") and is_bank_url(frame.url, "fubon") and urlparse(frame.url).path.lower().endswith("/cdfqu002_home.faces"):
-            table = frame.locator('table:has(th:text-is("即時餘額")):visible')
-            if table.count() == 1:
-                return parse_twd_account_rows(table.locator("th").all_inner_texts(), visible_table_rows(table), "即時餘額", "存單號碼")
+        if is_bank_url(page.url, "fubon") and is_bank_url(frame.url, "fubon"):
+            if urlparse(frame.url).path.lower().endswith("/cdfqu002_home.faces"):
+                table = frame.locator('table:has(th:text-is("即時餘額")):visible')
+                if table.count() == 1:
+                    return parse_twd_account_rows(table.locator("th").all_inner_texts(), visible_table_rows(table), "即時餘額", "存單號碼")
+            text = frame.locator("body").inner_text(timeout=1000) if frame.locator("body").count() else ""
+            if "已於其他裝置登入" in text or "已登出網路銀行" in text:
+                raise BankQueryError("台北富邦顯示已於其他裝置登入，已登出網路銀行；請確認無其他裝置登入後重試。", "session_replaced")
     raise ValueError("尚未找到富邦我的存款明細表")
 
 
