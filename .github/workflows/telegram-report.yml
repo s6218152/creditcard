@@ -41,14 +41,24 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: requirements.lock
-      - name: Install dependencies
+      - name: Cache Homebrew downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: brew-tesseract-${{ runner.os }}-${{ runner.arch }}-v1
+          restore-keys: |
+            brew-tesseract-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install Tesseract
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         run: |
           if ! command -v tesseract >/dev/null; then
             brew install tesseract
           fi
-          python -m pip install --disable-pip-version-check -r requirements.lock
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.lock
       - name: Run pipeline and deliver report
         env:
           TZ: Asia/Taipei
