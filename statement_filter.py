@@ -8,6 +8,7 @@ _PERIOD_PATTERNS = (
     re.compile(r"(?P<year>(?:19|20)\d{2}|1\d{2})年(?P<month>\d{1,2})月", re.IGNORECASE),
     re.compile(r"(?P<year>20\d{2})(?P<month>0[1-9]|1[0-2])(?=\.pdf$)", re.IGNORECASE),
     re.compile(r"(?P<year>1\d{2})(?P<month>0[1-9]|1[0-2])(?=\.pdf$)", re.IGNORECASE),
+    re.compile(r"(?<=credita)(?P<year>20\d{2})(?P<month>0[1-9]|1[0-2])\d+(?=\.pdf$)", re.IGNORECASE),
 )
 _MAIL_PREFIX = re.compile(
     r"^\d+_(?:(?:[a-z]{3}_)?\d{1,2}_[a-z]{3}_\d{4}_\d{3,6}_|\d{1,2}_[a-z]{3}_\d{4}_\d{3,6}_)+",

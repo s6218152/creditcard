@@ -390,6 +390,15 @@ class MailFetcher:
             return legacy
         return None
 
+    def _set_history_record(self, folder_name: str, uid: str, record: dict) -> None:
+        self.history[self._history_key(folder_name, uid)] = record
+        legacy = self.history.get(uid)
+        if isinstance(legacy, dict) and (
+            legacy.get("folder") == folder_name
+            or (not legacy.get("folder") and folder_name == "INBOX")
+        ):
+            self.history.pop(uid, None)
+
     def _fetch_from_single_folder(self, folder_name: str) -> int:
         """
         在單一信件夾內搜尋並下載符合條件的帳單 PDF 附件。
@@ -466,7 +475,7 @@ class MailFetcher:
                 date_str = msg.get('Date', '')
 
                 if is_excluded_email(subject, local_filters, sender):
-                    self.history[self._history_key(folder_name, uid_str)] = {
+                    self._set_history_record(folder_name, uid_str, {
                         "subject": subject,
                         "sender": sender,
                         "date": date_str,
@@ -474,7 +483,7 @@ class MailFetcher:
                         "excluded": True,
                         "folder": folder_name,
                         "filter_fingerprint": filter_fingerprint,
-                    }
+                    })
                     history_changed = True
                     continue
                 
@@ -483,7 +492,7 @@ class MailFetcher:
                     print(f"[{folder_name}] 發現符合郵件! 主旨: {subject} | 寄件者: {sender} | 日期: {date_str} (UID: {uid_str})")
                     matched_emails.append((uid_str, subject, sender, date_str))
                 else:
-                    self.history[self._history_key(folder_name, uid_str)] = {
+                    self._set_history_record(folder_name, uid_str, {
                         "subject": subject,
                         "sender": sender,
                         "date": date_str,
@@ -491,7 +500,7 @@ class MailFetcher:
                         "matched": False,
                         "folder": folder_name,
                         "filter_fingerprint": filter_fingerprint,
-                    }
+                    })
                     history_changed = True
 
         if history_changed:
@@ -616,7 +625,7 @@ class MailFetcher:
             if record.pop("failed"):
                 continue
             record["attachment_selection_version"] = STATEMENT_SELECTION_VERSION
-            self.history[self._history_key(folder_name, uid_str)] = record
+            self._set_history_record(folder_name, uid_str, record)
             history_changed = True
         if history_changed:
             self.save_history()
