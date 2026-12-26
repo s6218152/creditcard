@@ -1,8 +1,7 @@
 name: Monthly Telegram report
 on:
-  schedule:
-    # UTC 01:00 = Asia/Taipei 09:00; month-end candidates are filtered below.
-    - cron: '0 1 5,15,28-31 * *'
+  # Scheduled runs are triggered via workflow_dispatch from Google Apps Script
+  # on the 5th, 15th, and month-end at Asia/Taipei 09:00 to avoid GitHub cron delays.
   workflow_dispatch:
     inputs:
       banks:
