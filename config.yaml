@@ -106,6 +106,7 @@ mail:
       - "*.pdf"
     華南銀行:
       - "CREDITA*.pdf"
+      - "EBMA*.pdf"
   allow_unmatched_pdf_attachments: false
   bank_pdf_passwords:
     台新銀行: "${TAISHIN_PDF_PASSWORD}"

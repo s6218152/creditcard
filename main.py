@@ -21,6 +21,10 @@ from fubon_downloader import FubonStatementDownloader
 from config_validation import validate_config
 from storage_utils import private_directory, private_file, prune_old_files
 from bank_specs import identify_statement
+from hncb_statement_balance import (
+    is_hncb_consolidated_statement,
+    read_latest_hncb_statement_balance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +216,32 @@ def run_balance_query(config: dict, interactive: bool = True, output_dir: Path |
                        show_summary=False, show_results=show_results)
 
 
+def supplement_hncb_statement_balance(output_dir: Path, download_dir: Path, *, password: str | None = None) -> None:
+    """Fill HNCB TWD deposit balance from the latest EBMA consolidated statement PDF if not already queried."""
+    path = output_dir / "latest.json"
+    if not path.exists():
+        return
+    report = json.loads(path.read_text(encoding="utf-8"))
+    balances = report.get("balances", [])
+    if any(row.get("bank") == "hncb" and row.get("status") == "success" for row in balances):
+        return
+    try:
+        statement_balance = read_latest_hncb_statement_balance(download_dir, password=password)
+    except Exception as error:
+        logger.warning("讀取華南綜合對帳單餘額失敗: %s", error)
+        return
+    if not statement_balance:
+        return
+    balances = [row for row in balances if row.get("bank") != "hncb"]
+    balances.append(statement_balance)
+    report["balances"] = balances
+    report["generated_at"] = datetime.now(timezone.utc).isoformat()
+    write_json_atomic(path, report)
+    as_of = statement_balance.get("statement_as_of")
+    suffix = f"（基準日 {as_of}）" if as_of else ""
+    print(f"[華南銀行] 已從綜合對帳單取得臺幣存款餘額：NT$ {Decimal(statement_balance['balance']):,.2f}{suffix}")
+
+
 def print_statement_summaries(summaries: list, balances: list) -> set:
     by_bank = {result["bank_name"].removesuffix("銀行"): result for result in balances}
     displayed = set()
@@ -385,8 +415,11 @@ def run_pipeline(config_path="config.yaml", interactive=True, balance_banks=None
         for pattern, value in config.get("storage", {}).get("pdf_password_patterns", {}).items()
     }
 
-    # 取得下載目錄中所有的 PDF 檔案
-    pdf_files = list(download_dir.glob("*.pdf"))
+    # 取得下載目錄中所有的 PDF 檔案（排除華南存款綜合對帳單 EBMA*.pdf，它僅供餘額提取）
+    pdf_files = [
+        pdf_file for pdf_file in download_dir.glob("*.pdf")
+        if not is_hncb_consolidated_statement(pdf_file.name)
+    ]
     if excluded_filenames:
         eligible_files = [pdf_file for pdf_file in pdf_files if pdf_file.name not in excluded_filenames]
         excluded_count = len(pdf_files) - len(eligible_files)
@@ -437,6 +470,8 @@ def run_pipeline(config_path="config.yaml", interactive=True, balance_banks=None
     save_manifest(current_results, statement_rows)
     balance_succeeded = run_balance_query(config, interactive=interactive, output_dir=output_dir,
                                           show_results=False)
+    hncb_password = bank_passwords.get("華南銀行") or os.getenv("PDF_PASSWORD") or os.getenv("BANK_ID")
+    supplement_hncb_statement_balance(output_dir, download_dir, password=hncb_password)
     balances = json.loads((output_dir / "latest.json").read_text(encoding="utf-8"))["balances"]
     displayed = print_statement_summaries(summaries, balances)
     # Banks without a successful card statement still retain their query result.
