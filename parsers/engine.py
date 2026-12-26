@@ -11,6 +11,7 @@ from parsers.feib import FeibParser
 from parsers.ubot import UbotParser
 from parsers.fubon import FubonParser
 from parsers.chb import ChbParser
+from parsers.hncb import HncbParser
 from bank_specs import identify_statement
 
 # 解析器註冊表，未來若有開發特定銀行解析器可在此擴充
@@ -28,9 +29,10 @@ PARSERS_REGISTRY = {
     "ubot": UbotParser(),
     "fubon": FubonParser(),
     "chb": ChbParser(),
+    "hncb": HncbParser(),
 }
 
-PARSER_ENGINE_VERSION = "26"
+PARSER_ENGINE_VERSION = "27"
 
 
 def get_parser_for_text(text: str, filename: str = ""):

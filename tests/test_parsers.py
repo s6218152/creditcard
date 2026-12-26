@@ -353,3 +353,17 @@ def test_fubon_parser_extracts_negative_balance_and_transactions():
 def test_esun_accepts_gregorian_due_date_before_closing_date():
     text = "1,825 元\n2027/11/15\n1,000 元\n2027/10/28\n本期應繳總金額： TWD 1,825"
     assert EsunParser().parse(text)["due_date"] == "2027/11/15"
+
+
+def test_hncb_parses_zero_total_and_no_payment_required():
+    from parsers.hncb import HncbParser
+    text = (
+        "11 月份信用卡電子帳單115年\n"
+        "無須繳款\n"
+        "115/11/23 16,261 上期應繳總額：\n"
+        "0 本期應繳總額：\n"
+    )
+    result = HncbParser().parse(text)
+    assert result["total_amount"] == 0
+    assert result["total_amount_found"] is True
+    assert result["due_date"] == "無須繳款"
