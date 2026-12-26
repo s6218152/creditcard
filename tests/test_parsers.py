@@ -367,3 +367,17 @@ def test_hncb_parses_zero_total_and_no_payment_required():
     assert result["total_amount"] == 0
     assert result["total_amount_found"] is True
     assert result["due_date"] == "無須繳款"
+
+
+def test_first_bank_parses_due_date_before_non_zero_total():
+    from parsers.first_bank import FirstBankParser
+    text = (
+        "115/12/03\n"
+        "115/12/18\n"
+        "本期應繳總額 您已辦妥自動扣繳 49\n"
+        "最低應繳金額 49\n"
+    )
+    result = FirstBankParser().parse(text)
+    assert result["total_amount"] == 49
+    assert result["total_amount_found"] is True
+    assert result["due_date"] == "115/12/18"

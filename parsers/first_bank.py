@@ -32,4 +32,12 @@ class FirstBankParser(BaseParser):
             result["total_amount"] = 0
             result["total_amount_found"] = True
             result["due_date"] = due_date.group(0) if due_date else "無須繳款"
+        elif not result["due_date"]:
+            # Non-zero First Bank statements place statement date then due date
+            # right before the "本期應繳總額" (or payment slip "應繳總額") block.
+            anchor = re.search(r"本期應繳總額|□應繳總額", text)
+            if anchor:
+                dates_before_anchor = list(self._roc_date.finditer(text[:anchor.start()]))
+                if dates_before_anchor:
+                    result["due_date"] = dates_before_anchor[-1].group(0)
         return result
