@@ -786,11 +786,19 @@ def dismiss_balance_notice(page, bank):
                 action = notice.locator('.modal-footer button:visible').filter(
                     has_text=re.compile(r"^\s*關閉\s*$"))
             elif bank == "taishin":
-                notice = frame.locator('._popup.announcement.active:visible').filter(
-                    has_text="台新與新光合併期間").filter(
-                    has_text="系統維護及轉換作業")
-                action = notice.locator("button:visible, a:visible").filter(
-                    has_text=re.compile(r"^\s*我知道了\s*$"))
+                known_announcements = (
+                    ("銀行合併是真的，要你操作", "本行不會要您提供個資"),
+                    ("配合台新銀行與新光銀行合併作業", "臺幣預約轉帳服務"),
+                    ("台新與新光合併期間", "系統維護及轉換作業"),
+                )
+                notice = frame.locator('._popup.announcement.active:visible').filter(has_text="__none__")
+                for marker_a, marker_b in known_announcements:
+                    candidate = frame.locator('._popup.announcement.active:visible').filter(
+                        has_text=marker_a).filter(has_text=marker_b)
+                    if candidate.count() == 1:
+                        notice = candidate
+                        action = notice.get_by_text(re.compile(r"^\s*我知道了\s*$")).first
+                        break
                 if notice.count() == 0:
                     action = frame.get_by_role("button", name="之後提醒我", exact=True)
                     notice = action.locator(
