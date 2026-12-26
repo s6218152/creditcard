@@ -133,10 +133,17 @@ def system_chrome_context(playwright, *, host_resolver_rules=None):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             debug_port = listener.getsockname()[1]
+        # Some TW banks (e.g. Shanghai Commercial Bank) reject Linux user-agents.
+        extra_args = []
+        if sys.platform.startswith("linux"):
+            extra_args = [
+                "--lang=zh-TW",
+                "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            ]
         process = subprocess.Popen(
             [executable, f"--user-data-dir={profile}", "--remote-debugging-address=127.0.0.1",
              f"--remote-debugging-port={debug_port}", "--no-first-run", "--no-default-browser-check",
-             "--window-size=1440,1000",
+             "--window-size=1440,1000", *extra_args,
              *([f"--host-resolver-rules={host_resolver_rules}"] if host_resolver_rules else []), "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )

@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import yaml
-from dotenv import dotenv_values
+from dotenv import dotenv_values, load_dotenv
 from bank_registry import normalize_bank
 from statement_report import render_report
 
@@ -98,6 +98,7 @@ def main(argv=()):
                         default=os.getenv("REPORT_BALANCES_ONLY", "").lower() == "true")
     parser.add_argument("--bank", action="append", default=[], help="指定查詢銀行，可重複使用")
     args = parser.parse_args(argv)
+    load_dotenv(Path(__file__).with_name(".env"), override=False)
     for key, value in dotenv_values(stream=io.StringIO(os.getenv("REPORT_ENV", ""))).items():
         if value is not None:
             os.environ[key] = value
