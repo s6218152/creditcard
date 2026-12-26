@@ -78,7 +78,7 @@ class FubonStatementDownloader:
                     0 if blue > red + red_gap
                     and blue > green + green_gap
                     and blue > minimum_blue else 255
-                    for red, green, blue in image.getdata()
+                    for red, green, blue in image.get_flattened_data()
                 ])
                 output = output.resize((800, 320))
                 output = ImageOps.expand(output, border=100, fill=255)

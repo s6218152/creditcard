@@ -57,7 +57,7 @@ def test_rejected_cathay_message_never_fetches_body(monkeypatch):
     monkeypatch.setattr(fetcher, "disconnect", lambda: None)
     monkeypatch.setattr(fetcher, "save_history", lambda: None)
     assert fetcher.fetch_statements() == 0
-    assert fetcher.history["123"]["excluded"] is True
+    assert fetcher.history["01_財務帳單:123"]["excluded"] is True
     assert len(calls) == 2
 
 
@@ -341,7 +341,7 @@ def test_same_email_attachment_filename_collision_preserves_both_payloads(monkey
     monkeypatch.setattr("mail_fetcher.write_pdf_atomic", lambda path, payload: saved.__setitem__(path, payload))
 
     assert fetcher.fetch_statements() == 2
-    assert len(fetcher.history["1"]["attachments"]) == 2
+    assert len(fetcher.history["01_財務帳單:1"]["attachments"]) == 2
     assert set(saved.values()) == {b"first", b"second"}
 
 
@@ -477,8 +477,8 @@ def test_multi_folder_fallback_searches_inbox_when_primary_has_no_statements(mon
     assert set(saved.values()) == {b"inbox_statement_pdf"}
     assert '"01_&jKFS2V4zVa4-"' in mock_mail.folder_selects
     assert '"INBOX"' in mock_mail.folder_selects
-    assert "999" in fetcher.history
-    assert fetcher.history["999"]["folder"] == "INBOX"
+    assert "INBOX:999" in fetcher.history
+    assert fetcher.history["INBOX:999"]["folder"] == "INBOX"
 
 
 def test_multi_folder_does_not_fallback_when_primary_downloads_statements(monkeypatch, tmp_path):
@@ -527,11 +527,12 @@ def test_multi_folder_does_not_fallback_when_primary_downloads_statements(monkey
     monkeypatch.setattr("mail_fetcher.write_pdf_atomic", lambda path, payload: saved.setdefault(path, payload))
 
     downloaded = fetcher.fetch_statements()
-    assert downloaded == 1
+    assert downloaded == 2
     assert set(saved.values()) == {b"primary_pdf"}
     assert '"01_&jKFS2V4zVa4-"' in mock_mail.folder_selects
     assert '"INBOX"' in mock_mail.folder_selects
-    assert fetcher.history["888"]["folder"] == "01_財務帳單"
+    assert fetcher.history["01_財務帳單:888"]["folder"] == "01_財務帳單"
+    assert fetcher.history["INBOX:888"]["folder"] == "INBOX"
 
 
 def test_folder_uidvalidity_preserves_other_folder_history(monkeypatch):

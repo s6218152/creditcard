@@ -27,6 +27,7 @@ mail:
       - "ubot.com.tw"
       - "chb.com.tw"
       - "scsb.com.tw"
+      - "hncb.com.tw"
     bank_sender_domains:
       中國信託: ["ctbcbank.com"]
       國泰世華: ["cathaybk.com.tw"]
@@ -42,6 +43,7 @@ mail:
       彰化銀行: ["chb.com.tw"]
       彰銀: ["chb.com.tw"]
       上海商銀: ["scsb.com.tw"]
+      華南銀行: ["hncb.com.tw"]
     bank_subject_rules:
       國泰世華:
         sender_domains: ["cathaybk.com.tw"]
@@ -75,6 +77,7 @@ mail:
       - "聯邦銀行"
       - "彰化銀行"
       - "彰銀"
+      - "華南銀行"
 
   bank_attachment_patterns:
     中國信託:
@@ -101,6 +104,8 @@ mail:
       - "*.pdf"
     新光銀行:
       - "*.pdf"
+    華南銀行:
+      - "CREDITA*.pdf"
   allow_unmatched_pdf_attachments: false
   bank_pdf_passwords:
     台新銀行: "${TAISHIN_PDF_PASSWORD}"

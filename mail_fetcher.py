@@ -375,6 +375,21 @@ class MailFetcher:
         except Exception:
             pass
 
+    def _history_key(self, folder_name: str, uid: str) -> str:
+        return f"{folder_name}:{uid}"
+
+    def _get_history_record(self, folder_name: str, uid: str):
+        key = self._history_key(folder_name, uid)
+        if key in self.history:
+            return self.history[key]
+        legacy = self.history.get(uid)
+        if isinstance(legacy, dict) and (
+            legacy.get("folder") == folder_name
+            or (not legacy.get("folder") and folder_name == "INBOX")
+        ):
+            return legacy
+        return None
+
     def _fetch_from_single_folder(self, folder_name: str) -> int:
         """
         在單一信件夾內搜尋並下載符合條件的帳單 PDF 附件。
@@ -399,10 +414,10 @@ class MailFetcher:
             json.dumps(local_filters, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest()
 
-        # 過濾掉已經下載過的 UID
+        # 過濾掉已經下載過的 UID（依信件夾區分，避免不同資料夾 UID 碰撞）
         new_uids = []
         for uid in all_uids:
-            record = self.history.get(uid)
+            record = self._get_history_record(folder_name, uid)
             if not isinstance(record, dict):
                 new_uids.append(uid)
             elif ((record.get("matched") is False or record.get("excluded") is True)
@@ -451,7 +466,7 @@ class MailFetcher:
                 date_str = msg.get('Date', '')
 
                 if is_excluded_email(subject, local_filters, sender):
-                    self.history[uid_str] = {
+                    self.history[self._history_key(folder_name, uid_str)] = {
                         "subject": subject,
                         "sender": sender,
                         "date": date_str,
@@ -468,7 +483,7 @@ class MailFetcher:
                     print(f"[{folder_name}] 發現符合郵件! 主旨: {subject} | 寄件者: {sender} | 日期: {date_str} (UID: {uid_str})")
                     matched_emails.append((uid_str, subject, sender, date_str))
                 else:
-                    self.history[uid_str] = {
+                    self.history[self._history_key(folder_name, uid_str)] = {
                         "subject": subject,
                         "sender": sender,
                         "date": date_str,
@@ -508,7 +523,7 @@ class MailFetcher:
             full_msg = email.message_from_bytes(raw_email)
             
             # 搜尋並儲存 PDF 附件
-            previous_record = self.history.get(uid_str, {})
+            previous_record = self._get_history_record(folder_name, uid_str) or {}
             if not isinstance(previous_record, dict):
                 previous_record = {}
             attachments = list(previous_record.get("attachments", []))
@@ -601,7 +616,7 @@ class MailFetcher:
             if record.pop("failed"):
                 continue
             record["attachment_selection_version"] = STATEMENT_SELECTION_VERSION
-            self.history[uid_str] = record
+            self.history[self._history_key(folder_name, uid_str)] = record
             history_changed = True
         if history_changed:
             self.save_history()
@@ -643,9 +658,10 @@ class MailFetcher:
             if link not in record.get("fubon_downloaded_links", [])
         ]
         pending_items = [
-            (uid, record.get("folder") or self.config.get("mail", {}).get("folder", "01_財務帳單"))
-            for uid, record in self.history.items()
-            if not uid.startswith("_uidvalidity")
+            (history_key, history_key.split(":", 1)[1] if ":" in history_key else history_key,
+             record.get("folder") or self.config.get("mail", {}).get("folder", "01_財務帳單"))
+            for history_key, record in self.history.items()
+            if not history_key.startswith("_uidvalidity")
             and isinstance(record, dict)
             and "台北富邦銀行" in record.get("subject", "")
             and "信用卡帳單" in record.get("subject", "")
@@ -657,7 +673,7 @@ class MailFetcher:
         try:
             self.connect()
             history_changed = False
-            for uid, folder in pending_items:
+            for history_key, uid, folder in pending_items:
                 if getattr(self, "current_folder", None) != folder:
                     self.select_folder(folder)
                 status, fetch_data = self.mail.uid("fetch", uid, "(RFC822)")
@@ -668,7 +684,7 @@ class MailFetcher:
                     continue
                 message = email.message_from_bytes(raw_email)
                 found_links = extract_fubon_statement_links(message)
-                record = self.history.get(uid)
+                record = self.history.get(history_key)
                 if not isinstance(record, dict):
                     continue
                 record["fubon_links"] = found_links

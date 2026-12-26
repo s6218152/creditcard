@@ -18,21 +18,9 @@ concurrency:
   group: telegram-report
   cancel-in-progress: false
 jobs:
-  schedule-gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      run_report: ${{ steps.calendar.outputs.run_report }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check Taiwan report date
-        id: calendar
-        run: python3 report_schedule.py
   report:
-    needs: schedule-gate
-    if: needs.schedule-gate.outputs.run_report == 'true'
     # CTBC and Shanghai's public login pages reject Linux.
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
