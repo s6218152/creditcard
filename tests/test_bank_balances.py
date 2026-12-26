@@ -73,3 +73,18 @@ def test_private_diagnostics_use_separate_callback(monkeypatch):
     assert "private_diagnostics" not in rows[0]
     assert private[0]["private_diagnostics"][0]["visible_text"] == "private-bank-notice"
     assert rows[0]["queried_at"] == private[0]["queried_at"]
+
+
+def test_parallel_queries_collect_all_results_thread_safely(monkeypatch):
+    monkeypatch.setattr(ctbc_balance, "query_balance", lambda selector: Decimal("10"))
+    monkeypatch.setattr(sinopac_balance, "query_balance", lambda selector: Decimal("20"))
+    rows = []
+    assert run_queries(
+        {
+            "balance_query_max_workers": 2,
+            "balance_query": {"ctbc": {"enabled": True}, "sinopac": {"enabled": True}},
+        },
+        on_result=rows.append,
+    )
+    assert {row["bank"] for row in rows} == {"ctbc", "sinopac"}
+    assert {row["balance"] for row in rows} == {"10", "20"}
