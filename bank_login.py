@@ -188,7 +188,10 @@ def dismiss_login_notice(page, frame, bank, is_official, *, wait_for_notice=Fals
             interbank_drill = all(phrase in text for phrase in (
                 "財金公司跨行系統演練", "配合財金公司辦理跨行系統演練",
                 "部分時段將暫停跨行服務", "自行服務不受影響"))
-            if maintenance or dated_maintenance or interbank_drill:
+            fraud_alert = all(phrase in text for phrase in (
+                "【上海商銀防詐與資安警示】", "近期手機惡意程式與詐騙猖獗",
+                "亦勿洩漏個資、網銀帳密與簡訊 OTP"))
+            if maintenance or dated_maintenance or interbank_drill or fraud_alert:
                 acknowledge = notice.get_by_text(re.compile(r"^(?:我知道了|I got it)$"))
                 if acknowledge.count() == 1 and acknowledge.is_visible():
                     acknowledge.click(timeout=5000)

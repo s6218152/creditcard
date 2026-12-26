@@ -786,9 +786,14 @@ def dismiss_balance_notice(page, bank):
                 action = notice.locator('.modal-footer button:visible').filter(
                     has_text=re.compile(r"^\s*關閉\s*$"))
             elif bank == "taishin":
-                action = frame.get_by_role("button", name="之後提醒我", exact=True)
-                notice = action.locator(
-                    "xpath=ancestor::*[contains(@class, '_popup') and contains(., '台新Richart會員條款')][1]")
+                notice = frame.locator('._popup.announcement.active:visible').filter(
+                    has_text="台新與新光合併期間，部分服務將暫停使用").filter(
+                    has_text="進行系統維護及轉換作業")
+                action = notice.get_by_text("我知道了", exact=True)
+                if notice.count() == 0:
+                    action = frame.get_by_role("button", name="之後提醒我", exact=True)
+                    notice = action.locator(
+                        "xpath=ancestor::*[contains(@class, '_popup') and contains(., '台新Richart會員條款')][1]")
             elif bank == "cathay":
                 notice = frame.locator('.chakra-modal__content-container:visible').filter(
                     has_text="您尚未啟用「登入兩步驟」")
