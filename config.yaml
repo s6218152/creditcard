@@ -174,5 +174,5 @@ balance_query:
     enabled: true
     balance_selector: ""
   hncb:
-    enabled: true
+    enabled: false  # 華南登入頁已改用 Cloudflare Turnstile，暫停自動查餘額；帳單 PDF 解析照常執行。
     balance_selector: ""
