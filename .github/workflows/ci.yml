@@ -35,7 +35,7 @@ jobs:
   browser-macos:
     # Same OS and Python as the report runner; local mock pages, no bank login.
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

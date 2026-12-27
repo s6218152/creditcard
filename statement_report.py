@@ -45,6 +45,15 @@ def statement_identity(text, bank_name, filename):
             periods.add(f"{year:04d}-{month:02d}")
     period = next(iter(periods)) if len(periods) == 1 else None
     if not periods:
+        for year, month in re.findall(
+                r"(?<!\d)(\d{3,4})\s*年\s*(\d{1,2})\s*月\s*信用卡(?:電子)?(?:對)?帳單", text):
+            year, month = int(year), int(month)
+            if year < 1911:
+                year += 1911
+            if 1 <= month <= 12:
+                periods.add(f"{year:04d}-{month:02d}")
+        period = next(iter(periods)) if len(periods) == 1 else None
+    if not periods:
         filename_period, _ = _period_and_group(filename)
         if filename_period:
             period = f"{filename_period[0]:04d}-{filename_period[1]:02d}"

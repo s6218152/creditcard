@@ -535,6 +535,17 @@ def test_multi_folder_does_not_fallback_when_primary_downloads_statements(monkey
     assert fetcher.history["INBOX:888"]["folder"] == "INBOX"
 
 
+def test_duplicate_pdf_payload_across_folders_is_skipped(monkeypatch, tmp_path):
+    existing = tmp_path / "323154_Wed_25_Nov_2026_0056_CREDITA2026112500800756586.pdf"
+    existing.write_bytes(b"%PDF-1.4 identical-payload")
+    fetcher = statement_fetcher(monkeypatch, tmp_path, {"2872": statement_message(b"%PDF-1.4 identical-payload")})
+    written = []
+    monkeypatch.setattr("mail_fetcher.write_pdf_atomic", lambda path, payload: written.append(path))
+    assert fetcher.fetch_statements() == 0
+    assert written == []
+    assert str(existing) in fetcher.history["01_財務帳單:2872"]["attachments"]
+
+
 def test_folder_uidvalidity_preserves_other_folder_history(monkeypatch):
     class DualFolderMail:
         def __init__(self):

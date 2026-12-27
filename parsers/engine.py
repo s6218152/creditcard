@@ -32,7 +32,7 @@ PARSERS_REGISTRY = {
     "hncb": HncbParser(),
 }
 
-PARSER_ENGINE_VERSION = "28"
+PARSER_ENGINE_VERSION = "29"
 
 
 def get_parser_for_text(text: str, filename: str = ""):

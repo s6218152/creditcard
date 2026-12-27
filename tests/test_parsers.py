@@ -381,3 +381,27 @@ def test_first_bank_parses_due_date_before_non_zero_total():
     assert result["total_amount"] == 49
     assert result["total_amount_found"] is True
     assert result["due_date"] == "115/12/18"
+
+
+def test_sinopac_parses_zero_amount_no_payment_required():
+    from parsers.sinopac import SinopacParser
+    from statement_report import statement_identity
+    text = (
+        "2026年11月     信用卡電子帳單\n"
+        "您的結帳日2026/11/26        您的繳款截止日臺幣金額無需繳款\n"
+        "您的預定扣款金額 0 元將於2026/12/11透過 永豐銀行帳號自動扣款\n"
+    )
+    result = SinopacParser().parse(text)
+    assert result["total_amount"] == 0
+    assert result["total_amount_found"] is True
+    assert result["due_date"] == "無須繳款"
+    identity = statement_identity(text, "永豐銀行", "2844_永豐銀行信用卡帳單.pdf")
+    assert identity["statement_period"] == "2026-11"
+
+
+def test_dbs_and_feib_statement_periods_detected():
+    from statement_filter import _period_and_group
+    from statement_report import statement_identity
+    dbs_identity = statement_identity("  2026年11月信用卡帳單\n", "星展", "CBGCC-DAILYSTMT_123.pdf")
+    assert dbs_identity["statement_period"] == "2026-11"
+    assert _period_and_group("2846_Sat_28_Nov_2026_1604_202611cycle-statement.pdf") == ((2026, 11), "{period}cycle-statement.pdf")

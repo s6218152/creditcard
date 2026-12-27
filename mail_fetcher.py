@@ -600,6 +600,14 @@ class MailFetcher:
                 scanned_emails[uid_str]["failed"] = True
                 continue
 
+        existing_hashes = {}
+        if pending_attachments and getattr(self, "download_dir", None) and self.download_dir.exists():
+            for existing_pdf in self.download_dir.glob("*.pdf"):
+                try:
+                    existing_hashes[hashlib.sha256(existing_pdf.read_bytes()).hexdigest()] = existing_pdf
+                except OSError:
+                    continue
+
         keep_attachments = latest_statement_flags(
             [item["original_filename"] for item in pending_attachments],
             [item["rank"] for item in pending_attachments],
@@ -608,6 +616,13 @@ class MailFetcher:
             if not should_download:
                 print(f"  略過較舊帳單附件: {attachment['original_filename']}")
                 continue
+            payload_hash = hashlib.sha256(attachment["payload"]).hexdigest()
+            if payload_hash in existing_hashes:
+                duplicate_of = existing_hashes[payload_hash]
+                print(f"  略過重複內容附件: {attachment['original_filename']}（與 {duplicate_of.name} 相同）")
+                if str(duplicate_of) not in attachment["email"]["attachments"]:
+                    attachment["email"]["attachments"].append(str(duplicate_of))
+                continue
             save_path = self.download_dir / attachment["filename"]
             try:
                 write_pdf_atomic(save_path, attachment["payload"])
@@ -615,6 +630,7 @@ class MailFetcher:
                 attachment["email"]["failed"] = True
                 print(f"  附件驗證或儲存失敗，稍後重試: {save_path.name}: {exc}")
                 continue
+            existing_hashes[payload_hash] = save_path
             print(f"  已下載附件: {save_path.name}")
             if str(save_path) not in attachment["email"]["attachments"]:
                 attachment["email"]["attachments"].append(str(save_path))

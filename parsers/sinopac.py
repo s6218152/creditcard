@@ -28,4 +28,8 @@ class SinopacParser(BaseParser):
         if scheduled_payment:
             result["total_amount"] = int(scheduled_payment.group(1).replace(",", ""))
             result["total_amount_found"] = True
+        if (not result["due_date"]
+                and result["total_amount_found"] and result["total_amount"] == 0
+                and re.search(r"繳款截止日[^\n]*無[需須]繳款", text)):
+            result["due_date"] = "無須繳款"
         return result
